@@ -1,4 +1,8 @@
-const API_BASE_URL = "https://smart-doctor-appointment-assistant.onrender.com";
+const API_BASE_URL =
+  import.meta.env.VITE_API_URL || "https://smart-doctor-appointment-assistant.onrender.com";
+
+// Today in the browser's own time zone (toISOString would give the UTC date).
+const today = () => new Date().toLocaleDateString("en-CA");
 
 import { useState, useEffect } from "react";
 import "./App.css";
@@ -16,7 +20,7 @@ function App() {
   //  FORM STATE
   const [doctors, setDoctors] = useState([]);
   const [selectedDoctor, setSelectedDoctor] = useState("any");
-  const [date, setDate] = useState(new Date().toISOString().split("T")[0]);
+  const [date, setDate] = useState(today);
   const [time, setTime] = useState("");
   const [email, setEmail] = useState("");
   const [symptoms, setSymptoms] = useState("");
@@ -24,6 +28,7 @@ function App() {
   // SHARED & DASHBOARD STATE
   const [response, setResponse] = useState("");
   const [dashboardReport, setDashboardReport] = useState("");
+  const [doctorKey, setDoctorKey] = useState("");
   const [selectedDoctorForReport, setSelectedDoctorForReport] = useState(""); // <-- NEW: State for dashboard doctor selection
   const [isLoading, setIsLoading] = useState(false);
   const [sessionId] = useState(
@@ -52,8 +57,6 @@ function App() {
   // Generic function to send a prompt to the CHAT backend
   const sendPromptToBackend = async (prompt) => {
     setIsLoading(true);
-    setResponse(""); 
-    setDashboardReport("");
     try {
       const res = await fetch(`${API_BASE_URL}/chat`,  {
         method: "POST",
@@ -121,15 +124,37 @@ function App() {
     }
   };
 
-  // Handle dashboard button clicks with selected doctor context
-  const handleDashboardQuery = async (query) => {
-    if (!selectedDoctorForReport) {
-      setDashboardReport("Please select a doctor first.");
+  // Turn the report JSON into readable text
+  const formatReport = (r) => {
+    if (r.symptom) return `${r.patients} patient(s) with "${r.symptom}" for ${r.doctor}.`;
+    if (!r.appointments.length) return `No appointments for ${r.doctor} on ${r.date}.`;
+    const lines = r.appointments.map(
+      (a) => `${a.time}  ${a.patient}${a.symptoms ? ` (${a.symptoms})` : ""}`
+    );
+    return [`${r.doctor}, ${r.date}:`, ...lines].join("\n");
+  };
+
+  // Doctor reports need the doctor key
+  const handleDashboardQuery = async (params) => {
+    if (!selectedDoctorForReport || !doctorKey) {
+      setDashboardReport("Select a doctor and enter the doctor key.");
       return;
     }
-    const fullQuery = `${query} for ${selectedDoctorForReport}`;
-    const report = await sendPromptToBackend(fullQuery);
-    setDashboardReport(report);
+    setIsLoading(true);
+    setDashboardReport("");
+    try {
+      const query = new URLSearchParams({ doctor_name: selectedDoctorForReport, ...params });
+      const res = await fetch(`${API_BASE_URL}/doctor/report?${query}`, {
+        headers: { "X-Doctor-Key": doctorKey },
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || `HTTP error! status: ${res.status}`);
+      setDashboardReport(formatReport(data));
+    } catch (err) {
+      setDashboardReport(`Error: ${err.message}`);
+    } finally {
+      setIsLoading(false);
+    }
   };
 
   // RENDER LOGIC
@@ -164,15 +189,25 @@ function App() {
           </div>
           {/* END: Doctor Selector */}
 
+          <div className="form-group">
+            <label htmlFor="doctor-key">Doctor Key</label>
+            <input
+              id="doctor-key"
+              type="password"
+              value={doctorKey}
+              onChange={(e) => setDoctorKey(e.target.value)}
+            />
+          </div>
+
           <div className="dashboard-buttons">
-            <button onClick={() => handleDashboardQuery("how many appointments do I have today?")} disabled={isLoading}>Today's Summary</button>
-            <button onClick={() => handleDashboardQuery("how many patients visited yesterday?")} disabled={isLoading}>Yesterday's Summary</button>
-            <button onClick={() => handleDashboardQuery("how many patients with fever?")} disabled={isLoading}>Fever Case Summary</button>
+            <button onClick={() => handleDashboardQuery({ date: "today" })} disabled={isLoading}>Today's Summary</button>
+            <button onClick={() => handleDashboardQuery({ date: "yesterday" })} disabled={isLoading}>Yesterday's Summary</button>
+            <button onClick={() => handleDashboardQuery({ symptom: "fever" })} disabled={isLoading}>Fever Case Summary</button>
           </div>
           {dashboardReport && (
             <div className="response-area">
               <h3>Report Result:</h3>
-              <p>{dashboardReport}</p>
+              <p style={{ whiteSpace: "pre-wrap" }}>{dashboardReport}</p>
             </div>
           )}
         </div>
@@ -183,7 +218,7 @@ function App() {
           <div className="chat-box">
             {messages.map((m, i) => (
               <div key={i} className={`message ${m.sender}`}>
-                <p><strong>{m.sender === 'user' ? 'You' : 'Assistant'}:</strong> {m.text}</p>
+                <p><strong>{m.sender === 'user' ? 'You' : 'Assistant'}:</strong> <span style={{ whiteSpace: "pre-wrap" }}>{m.text}</span></p>
               </div>
             ))}
           </div>
@@ -193,7 +228,7 @@ function App() {
               placeholder="Type a message..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
-              onKeyPress={(e) => e.key === 'Enter' && handleChatSend()}
+              onKeyDown={(e) => e.key === 'Enter' && handleChatSend()}
               disabled={isLoading}
             />
             <button onClick={handleChatSend} disabled={isLoading}>
